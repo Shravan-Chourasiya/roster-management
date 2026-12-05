@@ -8,5 +8,5 @@ app_name = "core"
 
 urlpatterns = [
     path("healthz/", views.healthz, name="healthz"),
-    path("", views.home, name="home"),
+    path("", views.frontend, name="frontend"),
 ]

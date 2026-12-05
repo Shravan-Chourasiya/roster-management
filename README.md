@@ -1,7 +1,7 @@
 # Smart Roster Management System — Django + Supabase
 
-Django 6.1 project running on Supabase PostgreSQL. The `/` page is a small demo
-form (`core.TestRecord`); the domain schema lives in the `roster` app.
+Django 6.1 project running on Supabase PostgreSQL. The React application is
+served at `/`; the Django API is mounted at `/api/`.
 
 ## Requirements
 
@@ -54,7 +54,7 @@ uv run python manage.py migrate           # apply new migrations
 | App | Contents |
 |---|---|
 | `config` | settings, root URLconf, WSGI/ASGI entry points |
-| `core` | demo home page, `TestRecord` model and form |
+| `core` | health check and legacy `TestRecord` model |
 | `roster` | domain models: `Company`, `Employee`, `Client`, `EmployeeHistory`, `ClientHistory`, `Pod`, `OperatingRule`, `Roster` |
 
 ## Notes
