@@ -1,6 +1,8 @@
 services:
   - type: web
-    name: django-roster
+    # Match the existing Render service so Blueprint sync updates it instead
+    # of creating a second service.
+    name: roster-management-ceal
     runtime: python
     plan: free
     buildCommand: |

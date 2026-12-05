@@ -111,7 +111,7 @@ separate frontend URL is required.
 
 1. Push this repository to GitHub, GitLab, or Bitbucket.
 2. In Render, create a **Blueprint** from the repository. It creates one web
-   service named `django-roster`.
+   service named `roster-management-ceal`.
 3. When prompted, set `DATABASE_URL` to the PostgreSQL connection string. For
    the existing Supabase setup, use its session-pooler URI. Render generates
    `DJANGO_SECRET_KEY` automatically.
