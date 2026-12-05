@@ -1,0 +1,31 @@
+services:
+  - type: web
+    name: django-backend
+    env: python
+    plan: free
+    buildCommand: |
+      pip install -r requirements.txt
+      python manage.py collectstatic --noinput
+    startCommand: gunicorn config.wsgi:application
+    envVars:
+      - from_secret: DJANGO_SECRET_KEY
+      - from_secret: DATABASE_URL
+      - key: DJANGO_DEBUG
+        value: "false"
+      - key: DJANGO_ALLOWED_HOSTS
+        value: "*"
+      - key: CSRF_TRUSTED_ORIGINS
+        value: "https://your-domain.com"
+      - from_secret: DB_NAME
+      - from_secret: DB_CONN_MAX_AGE
+      - from_secret: DB_SSLMODE
+
+  - type: static
+    name: react-frontend
+    env: node
+    plan: free
+    buildCommand: npm run build
+    publishDir: frontend/dist
+    envVars:
+      - key: VITE_API_BASE_URL
+        value: "https://django-backend.onrender.com"

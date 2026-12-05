@@ -29,8 +29,10 @@ SECRET_KEY = os.environ.get(
     "django-insecure-development-only-do-not-use-in-production",
 )
 
+
 # SECURITY WARNING: never run with DEBUG enabled in production!
 DEBUG = os.environ.get("DJANGO_DEBUG", "true").lower() in {"1", "true", "yes", "on"}
+
 
 # Comma-separated list, e.g. DJANGO_ALLOWED_HOSTS=127.0.0.1,localhost,example.com
 ALLOWED_HOSTS = [
@@ -57,6 +59,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware",
@@ -88,7 +91,6 @@ WSGI_APPLICATION = "config.wsgi.application"
 
 # Database
 # https://docs.djangoproject.com/en/6.1/ref/settings/#databases
-#
 # The project runs on Supabase PostgreSQL through Django's built-in PostgreSQL
 # backend and the psycopg (v3) driver. All connection details come from
 # DATABASE_URL in the environment or .env, never from source code.
@@ -149,7 +151,6 @@ if _database_url.port == 6543:
 
 # Password validation
 # https://docs.djangoproject.com/en/6.1/ref/settings/#auth-password-validators
-
 AUTH_PASSWORD_VALIDATORS = [
     {
         "NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator",
@@ -168,20 +169,25 @@ AUTH_PASSWORD_VALIDATORS = [
 
 # Internationalization
 # https://docs.djangoproject.com/en/6.1/topics/i18n/
-
 LANGUAGE_CODE = "en-us"
-
 TIME_ZONE = "UTC"
-
 USE_I18N = True
-
 USE_TZ = True
 
 
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/6.1/howto/static-files/
-
 STATIC_URL = "static/"
+
+# WhiteNoise configuration for serving React build and static files
+WHITENOISE_USE_FINDERS = True
+WHITENOISE_AUTO_REFRESH = DEBUG
+WHITENOISE_MANIFEST_FILENAME = "manifest.json"
+
+# WhiteNoise serves React build files from frontend/dist
+# This is set to the project root's parent / frontend / dist
+WHITENOISE_ROOT = BASE_DIR.parent / "frontend" / "dist"
+WHITENOISE_INDEX_FILE = True
 
 # Project-wide static assets are collected from BASE_DIR / "static".
 STATICFILES_DIRS = [BASE_DIR / "static"]
@@ -193,7 +199,6 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 # Django REST Framework
 # Session authentication reuses Django's existing auth tables (no new tables,
 # no tokens); the React app sends the session cookie plus the CSRF token.
-
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [
         "rest_framework.authentication.SessionAuthentication",
@@ -206,6 +211,7 @@ REST_FRAMEWORK = {
         "rest_framework.renderers.BrowsableAPIRenderer",
     ],
 }
+
 
 # The Vite dev server proxies /api to Django, so the browser Origin is the
 # frontend dev origin even though the request reaches Django's port.
@@ -220,9 +226,8 @@ CSRF_TRUSTED_ORIGINS = [
 
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
-
 MAILERS = {
     "default": {
         "BACKEND": "django.core.mail.backends.console.EmailBackend",
-    },
+    }
 }
