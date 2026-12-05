@@ -11,6 +11,7 @@ __pycache__/
 !.env.example
 *png
 *txt
+!requirements.txt
 # IDE and tooling
 .idea/
 .vscode/
