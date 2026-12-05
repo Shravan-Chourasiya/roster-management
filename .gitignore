@@ -9,7 +9,8 @@ __pycache__/
 .env
 .env.*
 !.env.example
-
+*png
+*txt
 # IDE and tooling
 .idea/
 .vscode/
