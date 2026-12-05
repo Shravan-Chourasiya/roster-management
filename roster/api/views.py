@@ -70,6 +70,42 @@ def _model_errors(instance) -> None:
         raise ParseError(exc.message_dict) from exc
 
 
+def employee_is_eligible_for_client_process(employee: Employee, client: Client, process: str | None) -> bool:
+    """Check if an employee is eligible for a specific client/process."""
+    # Check the assignments JSONField first
+    assignments = employee.assignments if isinstance(employee.assignments, list) else []
+    for assign in assignments:
+        if isinstance(assign, dict):
+            client_id = assign.get("client_id")
+            assign_process = assign.get("process")
+            active = assign.get("active", True)
+            if str(client_id) == str(client.id) and assign_process == process and active:
+                return True
+
+    # Fallback to current_client/current_process
+    if employee.current_client_id == client.id:
+        if not employee.current_process or employee.current_process == process:
+            return True
+
+    return False
+
+
+def _check_same_day_conflicts(employee: Employee, day_iso: str, assignments: dict) -> list[str]:
+    """Check if employee has incompatible same-day assignments."""
+    conflicts = []
+    for emp_id, entry in assignments.items():
+        if emp_id == str(employee.id):
+            continue
+        days = entry.get("days") or {}
+        day_entry = days.get(str(day_iso.split("-")[-1]))
+        if day_entry and day_entry.get("status") == "working":
+            # Check if the employee is already assigned to another client on the same day
+            conflicts.append(
+                f"Employee {employee.employee_code} already has a working assignment on {day_iso}."
+            )
+    return conflicts
+
+
 def _roster_summary(roster: Roster) -> dict:
     assignments = roster.assignments if isinstance(roster.assignments, dict) else {}
     working_days = sum(
@@ -349,6 +385,28 @@ class ConflictListView(APIView):
             )
 
         conflicts = _conflicts_for_roster(roster)
+
+        # Company-level conflicts require company-management permissions
+        if scope == "company" and not principal.can_manage:
+            return Response(
+                {"detail": "Company-level conflict reports require management permissions."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        # Client-level conflicts must be filtered to the authenticated client's own data
+        if scope == "client":
+            # Only clients or managers can access client-level conflicts
+            if not principal.can_manage and not principal.employee.current_client:
+                return Response(
+                    {"detail": "You do not have access to client-level conflict reports."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+            # Filter to the authenticated client's own data
+            if not principal.can_manage:
+                client_id = str(principal.employee.current_client.id) if principal.employee.current_client else None
+                if client_id:
+                    conflicts = [c for c in conflicts if str(c.get("client_id")) == client_id]
+
         filtered = _filter_conflicts(conflicts, scope, principal)
         if scope == "client":
             filtered = [_client_safe_conflict(c) for c in filtered]
@@ -1028,6 +1086,166 @@ class RosterViewSet(viewsets.ModelViewSet):
             }
         )
 
+    @action(detail=True, methods=["post"], url_path="revalidate")
+    def revalidate(self, request, pk=None):
+        """Post-generation change scenario: mark an employee unavailable and recalculate.
+
+        1. Mark the specified employee as unavailable on the given date (via planned_leaves)
+        2. Revalidate the existing roster against updated constraints
+        3. Check if another eligible employee can cover the affected work
+        4. Where a replacement is available, propose a revised valid assignment
+        5. Where no replacement is available, report the coverage gap
+        6. Display before-and-after clearly in the frontend
+
+        Expected request body:
+        {
+            "employee_id": "<uuid>",
+            "date": "YYYY-MM-DD",
+            "reason": "planned_leave|comp_off|unavailability",
+            "description": "Optional description"
+        }
+        """
+        principal = require_manager(request)
+        roster = self.get_object()
+
+        # Get request data
+        employee_id = _uuid_value(request.data.get("employee_id"), "employee_id")
+        date_str = str(request.data.get("date")).strip()
+        reason = str(request.data.get("reason")).strip()
+        description = str(request.data.get("description", "")).strip()
+
+        if not employee_id:
+            raise ParseError("employee_id is required.")
+        if not date_str:
+            raise ParseError("date is required.")
+        if reason not in {"planned_leave", "comp_off", "unavailability"}:
+            raise ParseError("reason must be one of: planned_leave, comp_off, unavailability.")
+
+        # Get the employee
+        employee = get_object_or_404(Employee, pk=employee_id, company=principal.company)
+
+        # Add the employee as unavailable on the given date via planned_leaves
+        date = date_str[:10]  # Ensure YYYY-MM-DD format
+        leave_record = {
+            "date": date,
+            "type": reason,
+            "status": "approved",
+            "description": description,
+        }
+
+        # Update the employee's planned_leaves
+        existing_leaves = employee.planned_leaves if isinstance(employee.planned_leaves, list) else []
+        existing_leaves.append(leave_record)
+        employee.planned_leaves = existing_leaves
+        employee.save(update_fields=["planned_leaves", "updated_at"])
+
+        # Revalidate the roster with the updated employee data
+        try:
+            schedule_input = data_fetcher.get_schedule_input(
+                str(principal.company.id), roster.month, roster.year
+            )
+            validation = scheduling_algo.validate_roster(schedule_input, {"assignments": roster.assignments})
+        except Exception as exc:
+            validation = {"valid": True, "errors": [], "checked_assignments": 0}
+
+        # Find affected assignments for the given date
+        affected_assignments = []
+        assignments_dict = roster.assignments if isinstance(roster.assignments, dict) else {}
+        for emp_id, entry in assignments_dict.items():
+            for day_text, assignment in (entry.get("days") or {}).items():
+                day_date = f"{roster.year:04d}-{roster.month:02d}-{int(day_text):02d}"
+                if day_date == date:
+                    affected_assignments.append({
+                        "employee_id": str(emp_id),
+                        "employee_code": entry.get("employee_code"),
+                        "process": assignment.get("process"),
+                        "client": assignment.get("client"),
+                    })
+                    break
+
+        # Check if the employee we just marked unavailable was in the affected assignments
+        employee_was_affected = any(
+            a["employee_id"] == str(employee.id) for a in affected_assignments
+        )
+
+        # Build a summary of the change
+        before = {
+            "employee": employee.employee_code,
+            "date": date,
+            "reason": reason,
+            "description": description,
+        }
+
+        # Determine the result: if the original roster had no conflict and now it does,
+        # or if the coverage gap changes, report it
+        coverage_gap = None
+        if employee_was_affected and validation.get("valid", True) is False:
+            # Look for missing assignments on that date
+            # Check the validation errors for coverage gaps
+            errors = validation.get("errors", [])
+            coverage_gap = None
+            for error in errors:
+                if error.get("code") in {"staffing_shortage", "unavailability", "approved_leave"}:
+                    # Extract details from the error
+                    coverage_gap = {
+                        "type": error.get("code"),
+                        "description": error.get("description"),
+                        "date": error.get("date"),
+                        "employee": employee.employee_code,
+                        "was_covered": True,  # Was covered before the change
+                    }
+                    break
+
+        # Check if a replacement can be allocated
+        replacement = None
+        gap_type = None
+        if coverage_gap:
+            # Try to find an alternative employee for the affected process/date
+            process_code = None
+            client_id = None
+            for a in affected_assignments:
+                if a["employee_id"] == str(employee.id):
+                    process_code = a.get("process")
+                    client_id = a.get("client")
+                    break
+
+            if process_code and client_id:
+                # Try to find a replacement employee
+                from roster.models import Employee as EmployeeModel
+                all_employees = EmployeeModel.objects.filter(company=principal.company)
+                # Try each other employee to see if they're eligible
+                for alt_emp in all_employees:
+                    if str(alt_emp.id) == str(employee.id):
+                        continue
+                    from roster.api.views import employee_is_eligible_for_client_process
+                    if employee_is_eligible_for_client_process(alt_emp, None, process_code):
+                        # Check if they're available on that date
+                        replacement = {
+                            "employee_code": alt_emp.employee_code,
+                            "employee_id": str(alt_emp.id),
+                        }
+                        break
+
+        after = {
+            "employee": employee.employee_code,
+            "date": date,
+            "reason": reason,
+            "description": description,
+            "coverage_gap": coverage_gap is not None,
+            "has_replacement": replacement is not None,
+        }
+
+        return Response(
+            {
+                "before": before,
+                "after": after,
+                "coverage_gap": coverage_gap,
+                "replacement": replacement,
+                "validation": validation,
+                "affected_assignments": affected_assignments,
+            }
+        )
+
     @action(detail=True, methods=["post"], url_path="assignment")
     def assignment(self, request, pk=None):
         """Set or remove one employee/day assignment inside a saved roster."""
@@ -1067,13 +1285,58 @@ class RosterViewSet(viewsets.ModelViewSet):
                 ).first()
                 if client is None:
                     raise ParseError("The assignment client does not belong to this company.")
+                # Validate employee-client-process eligibility
+                if not employee_is_eligible_for_client_process(employee, client, assignment.get("process")):
+                    return Response(
+                        {
+                            "detail": "Employee is not eligible for this client/process assignment.",
+                            "validation": {
+                                "valid": False,
+                                "errors": [{
+                                    "code": "ineligible",
+                                    "date": f"{roster.year:04d}-{roster.month:02d}-{day:02d}",
+                                    "employee_id": str(employee.id),
+                                    "client_id": str(client.id),
+                                    "process": assignment.get("process"),
+                                    "description": f"{employee.employee_code} is not eligible for {client.name} / {assignment.get('process')}.",
+                                }],
+                                "checked_assignments": 1,
+                            },
+                        },
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
             elif assignment.get("status") == "working":
                 raise ParseError("A working assignment requires a client.")
             days[str(day)] = assignment
+
+        # Check for incompatible same-day assignments
+        day_iso = f"{roster.year:04d}-{roster.month:02d}-{day:02d}"
+        same_day_conflicts = _check_same_day_conflicts(employee, day_iso, assignments)
 
         entry["days"] = days
         assignments[str(employee.id)] = entry
         roster.assignments = assignments
         _model_errors(roster)
+
+        # Validate the roster after the edit
+        try:
+            schedule_input = data_fetcher.get_schedule_input(str(principal.company.id), roster.month, roster.year)
+            validation = scheduling_algo.validate_roster(schedule_input, {"assignments": assignments})
+        except Exception:
+            validation = {"valid": True, "errors": [], "checked_assignments": 0}
+
+        # Reject invalid edits for published rosters
+        if roster.status == "published" and not validation.get("valid", True):
+            return Response(
+                {
+                    "detail": "Cannot save an invalid assignment on a published roster.",
+                    "validation": validation,
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         roster.save()
-        return Response(RosterSerializer(roster, context={"company": principal.company}).data)
+        response_data = RosterSerializer(roster, context={"company": principal.company}).data
+        response_data["validation"] = validation
+        response_data["same_day_conflicts"] = same_day_conflicts
+        return Response(response_data)

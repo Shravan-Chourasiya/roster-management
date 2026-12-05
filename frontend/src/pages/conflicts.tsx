@@ -63,6 +63,7 @@ function useScopedConflicts(
   }, [scope, state.month, state.year]);
 
   useEffect(() => {
+    let cancelled = false;
     if (scope === "client" && clientId && state.status !== "resolved") {
       // Refresh the client scope when the chosen client changes.
       api
@@ -90,6 +91,9 @@ function useScopedConflicts(
           }));
         });
     }
+    return () => {
+      cancelled = true;
+    };
   }, [clientId]);
 
   return state;
@@ -110,10 +114,10 @@ function ConflictCard({
   const statusClass = conflict.status === "resolved" ? "badge--resolved" : "badge--open";
 
   return (
-    <Card className="conflict-card">
+    <Card>
       <div className="conflict-header">
-        <Badge variant={severityClass}>{conflict.severity}</Badge>
-        <Badge variant={statusClass}>{conflict.status}</Badge>
+        <Badge tone={severityClass}>{conflict.severity}</Badge>
+        <Badge tone={statusClass}>{conflict.status}</Badge>
         <span className="muted">{conflict.conflict_type.replace(/_/g, " ")}</span>
       </div>
       <div className="conflict-body">

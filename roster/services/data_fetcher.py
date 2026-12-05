@@ -130,6 +130,36 @@ def _client_summary(client: Client | None) -> dict[str, Any] | None:
 
 
 def _employee_dict(employee: Employee) -> dict[str, Any]:
+    # Build assignments list from the assignments JSONField
+    assignments = employee.assignments if isinstance(employee.assignments, list) else []
+    assignment_list = []
+    for assign in assignments:
+        if isinstance(assign, dict):
+            client_id = assign.get("client_id")
+            process = assign.get("process")
+            active = assign.get("active", True)
+            if client_id and process:
+                assignment_list.append({
+                    "client_id": str(client_id),
+                    "process": process,
+                    "active": active,
+                })
+
+    # Build planned leaves list from the planned_leaves JSONField
+    planned_leaves = employee.planned_leaves if isinstance(employee.planned_leaves, list) else []
+    leaves_list = []
+    for leave in planned_leaves:
+        if isinstance(leave, dict):
+            leave_date = leave.get("date")
+            leave_type = leave.get("type")
+            leave_status = leave.get("status", "approved")
+            if leave_date and leave_type:
+                leaves_list.append({
+                    "date": leave_date,
+                    "type": leave_type,
+                    "status": leave_status,
+                })
+
     return {
         "id": str(employee.id),
         "company_id": str(employee.company_id),
@@ -155,6 +185,8 @@ def _employee_dict(employee: Employee) -> dict[str, Any]:
             "process": employee.current_process or None,
             "started_on": _iso_date(employee.assignment_started_on),
         },
+        "assignments": assignment_list,
+        "planned_leaves": leaves_list,
     }
 
 
@@ -614,7 +646,10 @@ def get_schedule_input(company_id: str, month: int, year: int) -> dict[str, Any]
         },
         "employees": employees,
         "employee_assignments": {
-            employee["id"]: employee["current_assignment"] for employee in employees
+            employee["id"]: {
+                "current_assignment": employee["current_assignment"],
+                "assignments": employee.get("assignments", []),
+            } for employee in employees
         },
         "clients": clients,
         "pods": pods,

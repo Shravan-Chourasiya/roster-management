@@ -274,7 +274,19 @@ class Employee(TimeStampedModel):
         related_name="current_employees",
     )
     current_process = models.CharField(max_length=100, blank=True)
+    assignments = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="List of assignment objects: [{'client_id': '<client_uuid>', 'process': '<process_code>', 'active': true}]."
+    )
     assignment_started_on = models.DateField(null=True, blank=True)
+
+    # Date-specific planned leaves and comp-offs
+    planned_leaves = models.JSONField(
+        default=list,
+        blank=True,
+        help_text="List of leave records: [{'date': 'YYYY-MM-DD', 'type': 'planned_leave'|'comp_off'|'unavailability', 'status': 'approved'|'pending', 'description': '...'}]."
+    )
 
     class Meta:
         ordering = ["first_name", "last_name"]

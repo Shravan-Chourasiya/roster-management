@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { api } from "../api";
-import type { GeneratePreview, Roster, RosterEntry } from "../types";
+import type { Conflict, GeneratePreview, Roster, RosterEntry } from "../types";
 import {
   Banner,
   Card,
@@ -82,21 +82,21 @@ function RosterGrid({
   );
 }
 
-function ConflictTable({ conflicts }: { conflicts: { date: string; client_name: string; process: string | null; required: number; allocated: number; missing: number; reason: string }[] }) {
+function ConflictTable({ conflicts }: { conflicts: Conflict[] }) {
   if (conflicts.length === 0) return <Empty>No conflicts were reported.</Empty>;
   return (
     <Table head={["Date", "Client", "Process", "Required", "Allocated", "Missing", "Reason"]}>
       {conflicts.map((conflict, index) => (
-        <tr key={`${conflict.date}-${conflict.client_name}-${conflict.process}-${index}`}>
-          <td>{formatDate(conflict.date)}</td>
-          <td>{conflict.client_name}</td>
+        <tr key={`${conflict.conflict_id}-${conflict.client_name ?? ""}-${conflict.process ?? ""}-${index}`}>
+          <td>{formatDate(conflict.date ?? "")}</td>
+          <td>{conflict.client_name ?? ""}</td>
           <td>{conflict.process ?? "All"}</td>
-          <td>{conflict.required}</td>
-          <td>{conflict.allocated}</td>
+          <td>{conflict.required_count}</td>
+          <td>{conflict.allocated_count}</td>
           <td>
-            <span className="badge missing">{conflict.missing}</span>
+            <span className="badge missing">{conflict.missing_count ?? 0}</span>
           </td>
-          <td>{conflict.reason}</td>
+          <td>{conflict.description ?? ""}</td>
         </tr>
       ))}
     </Table>
