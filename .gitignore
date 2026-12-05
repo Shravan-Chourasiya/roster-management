@@ -1,0 +1,29 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Virtual environment (managed by uv)
+.venv/
+
+# Local environment overrides
+.env
+.env.*
+!.env.example
+
+# IDE and tooling
+.idea/
+.vscode/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Local data and generated output
+db.sqlite3
+*.sqlite3
+staticfiles/
+*.log
+
+# Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/vite.log
