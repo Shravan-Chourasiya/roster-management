@@ -216,7 +216,7 @@ export function EmployeeManagementPage() {
         <p>Create employees, edit their assignment, availability and pod.</p>
       </div>
 
-      <Banner onClose={() => setError(null)}>{error ?? employees.error}</Banner>
+      <Banner onClose={() => setError(null)}>{error ?? employees.error ?? clients.error}</Banner>
       <Banner kind="success" onClose={() => setSuccess(null)}>{success}</Banner>
 
       <Card title={editingId ? "Edit employee" : "Add employee"}>
@@ -891,7 +891,7 @@ export function RuleManagementPage() {
         <p>Control operating days, staffing minimums and shift windows used by scheduling.</p>
       </div>
 
-      <Banner onClose={() => setError(null)}>{error ?? rules.error}</Banner>
+      <Banner onClose={() => setError(null)}>{error ?? rules.error ?? clients.error}</Banner>
       <Banner kind="success" onClose={() => setSuccess(null)}>{success}</Banner>
 
       <Card title={editingId ? "Edit rule" : "Create rule"}>

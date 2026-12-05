@@ -137,7 +137,7 @@ export function RosterListPage() {
         <p>View, generate and maintain monthly rosters for the company.</p>
       </div>
 
-      <Banner onClose={() => setError(null)}>{error ?? rosters.error}</Banner>
+      <Banner onClose={() => setError(null)}>{error ?? rosters.error ?? clients.error}</Banner>
 
       <Card
         title="Filters"
@@ -339,7 +339,7 @@ export function RosterDetailPage() {
         </p>
       </div>
 
-      <Banner onClose={() => setError(null)}>{error}</Banner>
+      <Banner onClose={() => setError(null)}>{error ?? clients.error}</Banner>
       <Banner kind="success" onClose={() => setSuccess(null)}>{success}</Banner>
 
       <Card

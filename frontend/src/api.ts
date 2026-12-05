@@ -85,21 +85,56 @@ async function request<T>(
     headers["X-CSRFToken"] = csrfToken();
   }
 
-  const response = await fetch(`/api${path}${options.queryParams ? query(options.queryParams) : ""}`, {
-    method,
-    headers,
-    credentials: "same-origin",
-    body: options.body === undefined ? undefined : JSON.stringify(options.body),
-  });
+  const send = () =>
+    fetch(`/api${path}${options.queryParams ? query(options.queryParams) : ""}`, {
+      method,
+      headers,
+      credentials: "same-origin",
+      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    });
+
+  let response: Response;
+  try {
+    response = await send();
+  } catch (cause) {
+    // A dropped connection or DNS hiccup is often transient; retry reads once.
+    if (method !== "GET") throw cause;
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    response = await send();
+  }
 
   if (response.status === 204) return undefined as T;
 
   const text = await response.text();
-  const data: unknown = text ? JSON.parse(text) : null;
+  let data: unknown = null;
+  let unreadable = false;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      // Django can answer with an HTML/text error page (proxy, database or DNS
+      // failure). Never surface a JSON parse error to the user.
+      unreadable = true;
+    }
+  }
+
   if (!response.ok) {
     throw new ApiError(errorMessage(data, `Request failed (${response.status})`), response.status, data);
   }
+  if (unreadable) {
+    throw new ApiError("The server returned an unreadable response.", response.status);
+  }
   return data as T;
+}
+
+/** Clients are needed by nearly every page; keep the last full list briefly so
+ * navigation does not refetch over the (slow) database connection and leave
+ * dropdowns empty in the meantime. Mutations clear it. */
+let clientCache: { at: number; data: Client[] } | null = null;
+const CLIENT_CACHE_MS = 30_000;
+
+function clearClientCache() {
+  clientCache = null;
 }
 
 export const api = {
@@ -144,24 +179,47 @@ export const api = {
   },
 
   clients: {
-    list: (params: Record<string, string | number | undefined> = {}) =>
-      request<Client[]>("/clients/", { queryParams: params }),
+    list: async (params: Record<string, string | number | undefined> = {}) => {
+      const filtered = Object.keys(params).length > 0;
+      if (!filtered && clientCache && Date.now() - clientCache.at < CLIENT_CACHE_MS) {
+        return clientCache.data;
+      }
+      const data = await request<Client[]>("/clients/", { queryParams: params });
+      if (!filtered) clientCache = { at: Date.now(), data };
+      return data;
+    },
     get: (id: string) => request<Client>(`/clients/${id}/`),
-    create: (body: Partial<Client>) =>
-      request<Client>("/clients/", { method: "POST", body }),
-    update: (id: string, body: Partial<Client>) =>
-      request<Client>(`/clients/${id}/`, { method: "PATCH", body }),
-    remove: (id: string) => request<Client>(`/clients/${id}/`, { method: "DELETE" }),
-    setProcesses: (id: string, processes: Client["processes"]) =>
-      request<{ processes: Client["processes"]; rules_synced: string[] }>(
+    create: async (body: Partial<Client>) => {
+      const result = await request<Client>("/clients/", { method: "POST", body });
+      clearClientCache();
+      return result;
+    },
+    update: async (id: string, body: Partial<Client>) => {
+      const result = await request<Client>(`/clients/${id}/`, { method: "PATCH", body });
+      clearClientCache();
+      return result;
+    },
+    remove: async (id: string) => {
+      const result = await request<Client>(`/clients/${id}/`, { method: "DELETE" });
+      clearClientCache();
+      return result;
+    },
+    setProcesses: async (id: string, processes: Client["processes"]) => {
+      const result = await request<{ processes: Client["processes"]; rules_synced: string[] }>(
         `/clients/${id}/processes/`,
         { method: "PUT", body: { processes } },
-      ),
-    setHolidays: (id: string, public_holidays: Client["public_holidays"]) =>
-      request<{ public_holidays: Client["public_holidays"] }>(`/clients/${id}/holidays/`, {
-        method: "PUT",
-        body: { public_holidays },
-      }),
+      );
+      clearClientCache();
+      return result;
+    },
+    setHolidays: async (id: string, public_holidays: Client["public_holidays"]) => {
+      const result = await request<{ public_holidays: Client["public_holidays"] }>(
+        `/clients/${id}/holidays/`,
+        { method: "PUT", body: { public_holidays } },
+      );
+      clearClientCache();
+      return result;
+    },
     roster: (id: string, params: Record<string, string | number | undefined>) =>
       request<ClientRosterResponse>(`/clients/${id}/roster/`, { queryParams: params }),
     dashboard: (id: string) => request<ClientDashboard>(`/dashboard/clients/${id}/`),
