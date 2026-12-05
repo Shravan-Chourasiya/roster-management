@@ -387,9 +387,15 @@ class RosterApiTests(ApiTestBase):
             "/api/rosters/generate/", {"month": 1, "year": 2026}, format="json"
         )
         self.assertEqual(preview.status_code, 200, preview.data)
-        self.assertEqual(preview.data["algorithm_version"], "0.1-alpha")
+        self.assertEqual(preview.data["algorithm_version"], "0.2-alpha")
         self.assertIn(str(self.manager.id), preview.data["assignments"])
         self.assertIsInstance(preview.data["conflicts"], list)
+
+        # Alpha 2 adds recipient_summary and validation to the preview shape when
+        # there are pods/leads on the company. This minimal test company has no
+        # pod lead in the schedule input, so recipient_summary may be omitted.
+        if preview.data.get("recipient_summary") is not None:
+            self.assertIn("company_conflict_count", preview.data["recipient_summary"])
 
         save = self.client.post(
             "/api/rosters/",
