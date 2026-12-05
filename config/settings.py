@@ -31,7 +31,16 @@ SECRET_KEY = os.environ.get(
 
 
 # SECURITY WARNING: never run with DEBUG enabled in production!
-DEBUG = os.environ.get("DJANGO_DEBUG", "true").lower() in {"1", "true", "yes", "on"}
+# Render always sets RENDER. Default to production-safe settings there even if
+# DJANGO_DEBUG was not added in the service dashboard; local development still
+# defaults to DEBUG=True.
+_debug_default = "false" if os.environ.get("RENDER") else "true"
+DEBUG = os.environ.get("DJANGO_DEBUG", _debug_default).lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
 
 
 # Comma-separated list, e.g. DJANGO_ALLOWED_HOSTS=127.0.0.1,localhost,example.com

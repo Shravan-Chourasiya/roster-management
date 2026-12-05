@@ -6,10 +6,7 @@ services:
     runtime: python
     plan: free
     buildCommand: |
-      cd frontend && npm ci && npm run build && cd ..
-      pip install -r requirements.txt
-      python manage.py migrate --noinput
-      python manage.py collectstatic --noinput
+      cd frontend && npm ci && npm run build && cd .. && pip install -r requirements.txt && python manage.py migrate --noinput && python manage.py collectstatic --noinput
     startCommand: gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --workers 2 --timeout 120
     healthCheckPath: /healthz/
     envVars:
