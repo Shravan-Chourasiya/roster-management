@@ -101,6 +101,27 @@ Pages (hash routes): `#/employee/{dashboard,profile,availability,roster}`,
 `#/company/{dashboard,employees,clients,pods,rules,rosters}`,
 `#/company/rosters/generate`, `#/company/rosters/<id>`.
 
+## Deploy to Render (one web service)
+
+`render.yaml` deploys the React frontend and Django API together as one Render
+web service. The build installs the frontend dependencies, builds `frontend/dist`,
+runs migrations, and collects Django static files. Django then serves the
+compiled React application and `/api/` from the same origin, so no CORS or
+separate frontend URL is required.
+
+1. Push this repository to GitHub, GitLab, or Bitbucket.
+2. In Render, create a **Blueprint** from the repository. It creates one web
+   service named `django-roster`.
+3. When prompted, set `DATABASE_URL` to the PostgreSQL connection string. For
+   the existing Supabase setup, use its session-pooler URI. Render generates
+   `DJANGO_SECRET_KEY` automatically.
+4. Deploy. The service URL is added to Django's allowed hosts and CSRF trusted
+   origins automatically through Render's `RENDER_EXTERNAL_HOSTNAME` variable.
+
+For a custom domain, add its hostname to `DJANGO_ALLOWED_HOSTS` and its full
+`https://` origin to `CSRF_TRUSTED_ORIGINS` in the Render dashboard, separated
+by commas. Do not add a trailing slash to an origin.
+
 ### API endpoints
 
 | Method | Path | Purpose |

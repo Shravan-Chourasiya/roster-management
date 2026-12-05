@@ -1,31 +1,32 @@
 services:
   - type: web
-    name: django-backend
-    env: python
+    name: django-roster
+    runtime: python
     plan: free
     buildCommand: |
+      cd frontend && npm ci && npm run build && cd ..
       pip install -r requirements.txt
+      python manage.py migrate --noinput
       python manage.py collectstatic --noinput
-    startCommand: gunicorn config.wsgi:application
+    startCommand: gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --workers 2 --timeout 120
+    healthCheckPath: /healthz/
     envVars:
-      - from_secret: DJANGO_SECRET_KEY
-      - from_secret: DATABASE_URL
+      # Render generates this once and retains it on future Blueprint syncs.
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
       - key: DJANGO_DEBUG
         value: "false"
       - key: DJANGO_ALLOWED_HOSTS
-        value: "*"
+        value: ""
       - key: CSRF_TRUSTED_ORIGINS
-        value: "https://your-domain.com"
-      - from_secret: DB_NAME
-      - from_secret: DB_CONN_MAX_AGE
-      - from_secret: DB_SSLMODE
-
-  - type: static
-    name: react-frontend
-    env: node
-    plan: free
-    buildCommand: npm run build
-    publishDir: frontend/dist
-    envVars:
-      - key: VITE_API_BASE_URL
-        value: "https://django-backend.onrender.com"
+        value: ""
+      # Provide this during the initial Blueprint setup (or in the Render
+      # dashboard). It may be a Supabase session-pooler or any PostgreSQL URI.
+      - key: DATABASE_URL
+        sync: false
+      - key: DB_CONN_MAX_AGE
+        value: "0"
+      - key: DB_SSLMODE
+        value: "require"
+      - key: PYTHON_VERSION
+        value: "3.12.11"

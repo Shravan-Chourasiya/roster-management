@@ -1,8 +1,14 @@
 from django.contrib import messages
+from django.http import HttpResponse
 from django.shortcuts import redirect, render
 
 from .forms import TestRecordForm
 from .models import TestRecord
+
+
+def healthz(request):
+    """Lightweight health endpoint for Render; intentionally avoids the database."""
+    return HttpResponse("ok", content_type="text/plain")
 
 
 def home(request):

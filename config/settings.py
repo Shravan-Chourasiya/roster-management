@@ -41,6 +41,12 @@ ALLOWED_HOSTS = [
     if host.strip()
 ]
 
+# Render exposes the public hostname at runtime. Keep custom domains in
+# DJANGO_ALLOWED_HOSTS as well, but avoid a permissive production wildcard.
+RENDER_EXTERNAL_HOSTNAME = os.environ.get("RENDER_EXTERNAL_HOSTNAME", "").strip()
+if RENDER_EXTERNAL_HOSTNAME and RENDER_EXTERNAL_HOSTNAME not in ALLOWED_HOSTS:
+    ALLOWED_HOSTS.append(RENDER_EXTERNAL_HOSTNAME)
+
 
 # Application definition
 
@@ -177,16 +183,16 @@ USE_TZ = True
 
 # Static files (CSS, JavaScript, Images)
 # https://docs.djangoproject.com/en/6.1/howto/static-files/
-STATIC_URL = "static/"
+STATIC_URL = "/static/"
 
 # WhiteNoise configuration for serving React build and static files
 WHITENOISE_USE_FINDERS = True
 WHITENOISE_AUTO_REFRESH = DEBUG
 WHITENOISE_MANIFEST_FILENAME = "manifest.json"
 
-# WhiteNoise serves React build files from frontend/dist
-# This is set to the project root's parent / frontend / dist
-WHITENOISE_ROOT = BASE_DIR.parent / "frontend" / "dist"
+# WhiteNoise serves the React production build and Django static assets from
+# this same web service. BASE_DIR is the repository root.
+WHITENOISE_ROOT = BASE_DIR / "frontend" / "dist"
 WHITENOISE_INDEX_FILE = True
 
 # Project-wide static assets are collected from BASE_DIR / "static".
@@ -194,6 +200,12 @@ STATICFILES_DIRS = [BASE_DIR / "static"]
 
 # Destination used by `manage.py collectstatic`.
 STATIC_ROOT = BASE_DIR / "staticfiles"
+
+STORAGES = {
+    "staticfiles": {
+        "BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage",
+    },
+}
 
 
 # Django REST Framework
@@ -222,12 +234,31 @@ CSRF_TRUSTED_ORIGINS = [
     ).split(",")
     if origin.strip()
 ]
+if RENDER_EXTERNAL_HOSTNAME:
+    render_origin = f"https://{RENDER_EXTERNAL_HOSTNAME}"
+    if render_origin not in CSRF_TRUSTED_ORIGINS:
+        CSRF_TRUSTED_ORIGINS.append(render_origin)
+
+if not DEBUG:
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_SSL_REDIRECT = True
+    SECURE_HSTS_SECONDS = 31_536_000
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SECURE_HSTS_PRELOAD = True
+    # Render can probe this endpoint over its internal HTTP hop.
+    SECURE_REDIRECT_EXEMPT = [r"^healthz/$"]
 
 
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
 MAILERS = {
     "default": {
-        "BACKEND": "django.core.mail.backends.console.EmailBackend",
+        "BACKEND": (
+            "django.core.mail.backends.console.EmailBackend"
+            if DEBUG
+            else "django.core.mail.backends.smtp.EmailBackend"
+        ),
     }
 }
