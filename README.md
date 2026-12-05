@@ -1,153 +1,114 @@
-# Smart Roster Management System — Django + Supabase
+# Smart Roster Management System
 
-Django 6.1 project running on Supabase PostgreSQL. The React application is
-served at `/`; the Django API is mounted at `/api/`.
+A React and Django REST Framework application for generating and reviewing
+monthly support rosters. Here, a **brand** is represented by a `Client`. The
+design answers below describe the current implementation and its known limits.
 
-## Requirements
+## Design questions and answers
 
-- Python 3.12+
-- [uv](https://docs.astral.sh/uv/) (manages the virtualenv and dependencies)
+### 1. How did you model employees, brands, processes, pods and their relationships?
 
-## Environment variables
+`Company` is the tenant boundary. It has employees, clients (brands), pods,
+operating rules and monthly rosters. A client stores its processes, holidays
+and staffing settings as validated JSON. An employee belongs to a company, may
+belong to one pod, and records availability, weekly off, a current
+client/process, and client-process assignments. A pod groups employees and may
+have an employee lead. Operating rules apply company-wide or to a client and
+process; roster assignments are stored by employee and date. Employee and
+client history models record changes.
 
-Copy `.env.example` to `.env` and fill in the values. `.env` is git-ignored.
+Process eligibility is currently coarse: the scheduler checks an employee's
+`current_process` (or allows any process if it is blank); it does not use the
+stored assignment list as an eligibility map.
 
-| Variable | Required | Purpose |
-|---|---|---|
-| `DJANGO_SECRET_KEY` | yes | Django signing key (generate a fresh one for real deployments) |
-| `DJANGO_DEBUG` | no | `true` for local development (default) |
-| `DJANGO_ALLOWED_HOSTS` | no | Comma-separated hosts, default `127.0.0.1,localhost` |
-| `DATABASE_SESSION_POOLER` | yes | Supabase session-pooler URI: `postgresql://postgres.<project-ref>:<password>@aws-1-<region>.pooler.supabase.com:5432/postgres` |
-| `DATABASE_URL` | no | Direct-connection URI, used only if the pooler variable is unset |
-| `DB_NAME` | no | Database name; empty uses the one in the URI. Keep `postgres` so tables appear in the Supabase dashboard |
-| `DB_CONN_MAX_AGE` | no | Persistent connection lifetime in seconds (default `60`) |
-| `DB_SSLMODE` | no | TLS mode (default `require`) |
+### 2. How does your system generate a roster and determine whether it satisfies the required constraints?
 
-The session pooler is required when the project's direct host
-(`db.<ref>.supabase.co`) resolves to IPv6 only.
+The API gathers a company-month snapshot, then the deterministic scheduler
+iterates operating dates, clients and processes. It calculates each process's
+required headcount from its configured minimum and operating rule, then filters
+out ineligible or inactive employees, weekly offs, shifts outside availability,
+same-day assignments and employees over the consecutive-day limit. Optional
+date-specific unavailability is also supported by the scheduler.
 
-## First-time setup
+Candidates are ranked by current workload, weekend/holiday workload,
+client/process continuity, current work streak, and employee code. A second
+pass validates assignments; invalid ones are removed and reported in structured
+conflicts. The API returns a preview, which a manager can review and save as a
+draft.
 
-```bash
-uv sync                                   # create .venv and install dependencies
-cp .env.example .env                      # then edit DATABASE_SESSION_POOLER
-uv run python manage.py create_db         # creates DB_NAME if it does not exist
-uv run python manage.py migrate           # applies core + roster migrations
-```
+### 3. How did you handle the difference between single-resource brands and brands with multiple employees?
 
-## Run the server
+There is no separate brand type. A requirement of one uses the same allocation
+logic as a larger per-process requirement: the scheduler assigns up to the
+configured number of distinct eligible employees. An employee can receive
+only one assignment per date. If the requirement cannot be filled, the gap is
+reported rather than bypassing a constraint.
 
-```bash
-uv run python manage.py runserver 127.0.0.1:8000
-```
+### 4. What happens when an employee manages all processes for a brand but is unavailable on a required working day?
 
-Open <http://127.0.0.1:8000/>. Useful checks:
+The scheduler leaves the position unfilled and reports a conflict with
+required, allocated and missing counts and a suggested action. It will not
+break availability, weekly-off, eligibility or assignment rules to fill the
+slot. Managers can arrange backup coverage or change the requirement.
 
-```bash
-uv run python manage.py check             # configuration / model checks
-uv run python manage.py makemigrations    # after editing models
-uv run python manage.py migrate           # apply new migrations
-```
+**Known limitation:** the scheduler accepts date-specific unavailability, but
+normal roster generation does not convert saved `Employee.planned_leaves` into
+that input. The revalidation endpoint records a leave and attempts validation;
+connecting saved leave to generation remains unfinished.
 
-## Apps
+### 5. How does your system handle conflicting requirements or insufficient staffing?
 
-| App | Contents |
-|---|---|
-| `config` | settings, root URLconf, WSGI/ASGI entry points |
-| `core` | health check and legacy `TestRecord` model |
-| `roster` | domain models: `Company`, `Employee`, `Client`, `EmployeeHistory`, `ClientHistory`, `Pod`, `OperatingRule`, `Roster` |
+Hard constraints take precedence over coverage targets and preferences. Any
+unfilled positions and configuration conflicts are returned as structured,
+deduplicated conflicts with details such as date, client/process, severity,
+counts, cause and suggested action. Resolving a conflict changes its status; it
+does not automatically reallocate staff.
 
-## Notes
+### 6. Which parts of the process did you automate, and which did you leave under human control? Why?
 
-- The Supabase Table Editor and SQL Editor only show the default `postgres`
-  database; a custom `DB_NAME` creates a separate database that is invisible
-  there.
-- JSON column formats are documented in the `roster/models.py` docstrings and
-  validated in each model's `clean()`.
+The system automates candidate selection, roster preview generation,
+constraint validation and conflict reporting. Managers set up processes,
+staffing and operating rules; they review previews, make manual changes and
+decide how to address conflicts. Generation does not publish a roster
+automatically: the interface saves reviewed output as a draft.
 
-## Web application (React + Django REST Framework)
+### 7. If the company doubled its team and brand count, what would you change about your solution?
 
-### Backend
+The fetcher already uses a fixed, small set of queries per company-month, but
+allocation runs in memory. I would first normalize employee-to-client/process
+assignments into an indexed table, move generation to background jobs with
+progress and retries, and add performance monitoring. Roster versioning and
+more advanced global optimization could follow if operational needs justify
+them.
 
-```bash
+### 8. If you had one additional week to work on this, what would you improve first?
+
+I would complete the leave workflow: translate approved `planned_leaves` into
+scheduler unavailability, revalidate affected assignments after leave or
+manual edits, and suggest replacements only when they pass the same checks.
+This closes the gap between saved leave data and roster generation before
+adding more complex optimization.
+
+## Run locally
+
+Requirements: Python 3.12+, `uv`, Node.js and a PostgreSQL connection. Copy
+`.env.example` to `.env` and set `DATABASE_SESSION_POOLER` (or `DATABASE_URL`)
+and `DJANGO_SECRET_KEY`.
+
+```powershell
+uv sync
 uv run python manage.py migrate
-uv run python manage.py seed_demo --manager-password <password> --agent-password <password>   # optional demo data
+uv run python manage.py seed_demo --manager-password <password> --agent-password <password>
 uv run python manage.py runserver 127.0.0.1:8000
 ```
 
-The API is mounted at `/api/`. DRF uses Django session authentication (existing
-`auth_user` table, no new tables or tokens); the frontend sends the session
-cookie and the CSRF token from `/api/auth/csrf/`. An account is mapped to an
-employee by matching the account email to `Employee.email`; manager/pod-lead
-roles (or `is_staff`) can manage company data.
+In another terminal:
 
-Limitation: this project does not yet verify Supabase Auth JWTs in Django, so
-role mapping comes from the `Employee` record. The smallest compatible fix is a
-custom DRF authentication class that validates the Supabase access token and
-resolves the employee from its email/`sub` claim — no schema change required.
-
-### Frontend
-
-```bash
-cd frontend
-npm install
-npm run dev      # http://127.0.0.1:5173, proxies /api to 127.0.0.1:8000
-npm run build    # typecheck + production bundle
-npm test         # vitest unit tests
+```powershell
+Set-Location frontend
+npm ci
+npm run dev
 ```
 
-Pages (hash routes): `#/employee/{dashboard,profile,availability,roster}`,
-`#/client/{dashboard,details,processes,holidays,roster}?client=<id>`,
-`#/company/{dashboard,employees,clients,pods,rules,rosters}`,
-`#/company/rosters/generate`, `#/company/rosters/<id>`.
-
-## Deploy to Render (one web service)
-
-`render.yaml` deploys the React frontend and Django API together as one Render
-web service. The build installs the frontend dependencies, builds `frontend/dist`,
-runs migrations, and collects Django static files. Django then serves the
-compiled React application and `/api/` from the same origin, so no CORS or
-separate frontend URL is required.
-
-1. Push this repository to GitHub, GitLab, or Bitbucket.
-2. In Render, create a **Blueprint** from the repository. It creates one web
-   service named `roster-management-ceal`.
-3. When prompted, set `DATABASE_URL` to the PostgreSQL connection string. For
-   the existing Supabase setup, use its session-pooler URI. Render generates
-   `DJANGO_SECRET_KEY` automatically.
-4. Deploy. The service URL is added to Django's allowed hosts and CSRF trusted
-   origins automatically through Render's `RENDER_EXTERNAL_HOSTNAME` variable.
-
-For a custom domain, add its hostname to `DJANGO_ALLOWED_HOSTS` and its full
-`https://` origin to `CSRF_TRUSTED_ORIGINS` in the Render dashboard, separated
-by commas. Do not add a trailing slash to an origin.
-
-### API endpoints
-
-| Method | Path | Purpose |
-| --- | --- | --- |
-| GET | `/api/auth/csrf/` | Issue CSRF cookie |
-| POST | `/api/auth/login/`, `/api/auth/logout/` | Session sign in/out |
-| GET | `/api/auth/me/` | Current employee, company, permissions |
-| GET/PATCH | `/api/me/profile/` | Own profile (name, phone) |
-| GET/PATCH | `/api/me/availability/` | Own weekly off and hours |
-| GET | `/api/me/roster/?month=&year=` | Own roster entries |
-| GET/PATCH | `/api/companies/current/` | Company record |
-| GET | `/api/dashboard/company/` | Company statistics |
-| GET | `/api/dashboard/clients/<id>/` | Client dashboard |
-| GET/POST | `/api/employees/` | List (company scope) / create |
-| GET/PATCH/DELETE | `/api/employees/<id>/` | Retrieve / update / deactivate |
-| GET/PATCH | `/api/employees/<id>/availability/` | Availability (self or manager) |
-| GET/POST | `/api/clients/` | List / create |
-| GET/PATCH/DELETE | `/api/clients/<id>/` | Retrieve / update / deactivate |
-| GET/PUT | `/api/clients/<id>/processes/` | Processes JSON (+ operating rule sync) |
-| GET/PUT | `/api/clients/<id>/holidays/` | Public holidays JSON |
-| GET | `/api/clients/<id>/roster/?month=&year=&date=&process=` | Client roster rows |
-| GET/POST | `/api/pods/`, `/api/pods/<id>/` | Pod CRUD |
-| PUT | `/api/pods/<id>/members/` | Replace pod membership |
-| GET/POST | `/api/operating-rules/` | List / create rules |
-| GET/PATCH/DELETE | `/api/operating-rules/<id>/` | Rule CRUD |
-| GET/POST | `/api/rosters/?month=&year=&client=&status=` | List / create rosters |
-| GET/PATCH/DELETE | `/api/rosters/<id>/` | Retrieve / update / delete |
-| POST | `/api/rosters/generate/` | Alpha-1 preview with conflicts |
-| POST | `/api/rosters/<id>/assignment/` | Set or clear one employee/day |
+Open <http://127.0.0.1:5173/>. Vite proxies `/api/` to Django. For deployment,
+see [render.yaml](./render.yaml).
