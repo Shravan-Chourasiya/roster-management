@@ -124,15 +124,71 @@ export interface RosterEntry {
   days: Record<string, DayAssignment>;
 }
 
+/** Alpha 2 structured conflict document.
+
+This is the shape the roster algorithm, the API and the website agree on. The
+public fields are the same shape the employee and client pages render; the
+recipient routing metadata is present for the company/pod-lead pages and for
+status resolution, but is stripped from client-facing responses.
+*/
 export interface Conflict {
-  date: string;
-  client_id: string;
-  client_name: string;
+  conflict_id: string;
+  conflict_type: ConflictType;
+  severity: Severity;
+  date: string | null;
+  company_id: string;
+  client_id: string | null;
+  client_name: string | null;
   process: string | null;
+  pod_ids: string[];
+  affected_employee_ids: string[];
+  required_count: number;
+  allocated_count: number;
+  missing_count: number;
+  description: string;
+  client_description: string;
+  suggested_action: string;
+  status: "open" | "resolved";
+  recipients: ConflictRecipients;
+  // Alpha 1 compatibility keys the existing roster UI still reads.
   required: number;
   allocated: number;
   missing: number;
   reason: string;
+}
+
+export type ConflictType =
+  | "staffing_shortage"
+  | "employee_unavailability"
+  | "eligibility_issue"
+  | "assignment_conflict"
+  | "operating_calendar"
+  | "invalid_data";
+
+export type Severity = "critical" | "high" | "medium" | "low";
+
+export interface ConflictRecipients {
+  company: { company_id: string; visible: boolean };
+  pod_leads: PodLeadRecipient[];
+  client: { client_id: string | null; client_name: string | null; visible: boolean };
+}
+
+export interface PodLeadRecipient {
+  pod_id: string;
+  pod_name: string | null;
+  pod_lead_id: string;
+  pod_lead_name: string | null;
+}
+
+export interface ConflictScope {
+  company_id: string;
+  company_name: string;
+  pod_leads: PodLeadRecipient[];
+  client: {
+    client_id: string | null;
+    client_name: string | null;
+    visible: boolean;
+  };
 }
 
 export interface GenerateSummary {
@@ -264,4 +320,25 @@ export interface MyRosterResponse {
     status: string;
     entry: RosterEntry | null;
   }[];
+}
+
+export interface ConflictsResponse {
+  roster_id: string | null;
+  year: number;
+  month: number;
+  month_name: string;
+  status: string | null;
+  conflicts: Conflict[];
+  recipient_summary: {
+    company_conflict_count: number;
+    pod_lead_conflict_count: number;
+    client_conflict_count: number;
+  };
+}
+
+export interface ConflictStatusResponse {
+  conflict_id: string;
+  status: "open" | "resolved";
+  revalidated: boolean;
+  conflicts: Conflict[];
 }

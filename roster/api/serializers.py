@@ -12,6 +12,7 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from rest_framework import serializers
 
 from roster.models import Client, Company, Employee, OperatingRule, Pod, Roster
+from roster.services import scheduling_algo
 
 
 def _save_with_model_validation(instance) -> None:
@@ -190,6 +191,41 @@ class ClientProcessesSerializer(serializers.Serializer):
 
 class ClientHolidaysSerializer(serializers.Serializer):
     public_holidays = serializers.ListField(child=serializers.DictField(), allow_empty=True)
+
+
+class ConflictSerializer(serializers.Serializer):
+    """Serialise an Alpha 2 conflict document for the website.
+
+    This mirrors the structured shape produced by ``scheduling_algo.generate_roster``
+    (and stored in ``Roster.metadata.conflicts``). It is intentionally a
+    ``Serializer`` rather than a ModelSerializer because conflicts are stored
+    as JSON in the roster document, not in their own table.
+    """
+
+    conflict_id = serializers.CharField()
+    conflict_type = serializers.ChoiceField(choices=list(scheduling_algo.CONFLICT_TYPES.keys()))
+    severity = serializers.ChoiceField(choices=list(scheduling_algo.SEVERITIES))
+    date = serializers.CharField(allow_null=True)
+    company_id = serializers.CharField()
+    client_id = serializers.CharField(allow_null=True)
+    client_name = serializers.CharField(allow_null=True)
+    process = serializers.CharField(allow_null=True)
+    pod_ids = serializers.ListField(child=serializers.CharField(), allow_empty=True)
+    affected_employee_ids = serializers.ListField(child=serializers.CharField(), allow_empty=True)
+    required_count = serializers.IntegerField()
+    allocated_count = serializers.IntegerField()
+    missing_count = serializers.IntegerField()
+    description = serializers.CharField()
+    client_description = serializers.CharField()
+    suggested_action = serializers.CharField()
+    status = serializers.ChoiceField(choices=["open", "resolved"])
+    recipients = serializers.DictField()
+
+    # Alpha 1 compatibility keys the existing UI still reads.
+    required = serializers.IntegerField()
+    allocated = serializers.IntegerField()
+    missing = serializers.IntegerField()
+    reason = serializers.CharField()
 
 
 class PodSerializer(serializers.ModelSerializer):

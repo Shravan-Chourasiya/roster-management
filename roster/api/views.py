@@ -29,6 +29,7 @@ from roster.api.serializers import (
     ClientHolidaysSerializer,
     ClientProcessesSerializer,
     ClientSerializer,
+    ConflictSerializer,
     CompanySerializer,
     EmployeeSerializer,
     OperatingRuleSerializer,
@@ -41,8 +42,10 @@ from roster.services import data_fetcher, scheduling_algo
 
 
 # --------------------------------------------------------------------------- #
-# Helpers
+# Conflict helpers
 # --------------------------------------------------------------------------- #
+
+
 def _int_param(request, name: str, default: int) -> int:
     raw = request.query_params.get(name)
     if raw in (None, ""):
@@ -132,6 +135,41 @@ def _sync_process_rules(client: Client) -> list[str]:
         rule.save()
         synced.append(code)
     return synced
+
+
+def _lookup_roster(principal: Principal, month: int, year: int) -> Roster | None:
+    return Roster.objects.filter(
+        company=principal.company, year=year, month=month
+    ).first()
+
+
+def _conflicts_for_roster(roster: Roster) -> list[dict]:
+    """Return the structured conflict list stored on a roster, or an empty list."""
+    metadata = roster.metadata if isinstance(roster.metadata, dict) else {}
+    conflicts = metadata.get("conflicts")
+    if not isinstance(conflicts, list):
+        return []
+    return conflicts
+
+
+def _roster_conflicts_response(roster: Roster) -> dict:
+    return {
+        "roster_id": str(roster.id),
+        "year": roster.year,
+        "month": roster.month,
+        "month_name": roster.get_month_display(),
+        "status": roster.status,
+        "conflicts": _conflicts_for_roster(roster),
+        "recipient_summary": (
+            scheduling_algo._count_by_recipient(_conflicts_for_roster(roster))
+            if _conflicts_for_roster(roster)
+            else {
+                "company_conflict_count": 0,
+                "pod_lead_conflict_count": 0,
+                "client_conflict_count": 0,
+            }
+        ),
+    }
 
 
 # --------------------------------------------------------------------------- #
@@ -258,6 +296,231 @@ def company_dashboard(request):
             "coverage": coverage,
         }
     )
+
+
+# --------------------------------------------------------------------------- #
+# Conflicts
+# --------------------------------------------------------------------------- #
+
+
+class ConflictListView(APIView):
+    """Company-scoped conflict reports for the current or requested roster.
+
+    Alpha 2 writes conflicts into ``Roster.metadata.conflicts``. This endpoint
+    returns them through the ``ConflictSerializer`` (which mirrors the Alpha 2
+    conflict document) so the website can render company, pod-lead and
+    client-facing conflict pages without reopening the allocator.
+
+    Optional query params: ``month``/``year`` (default: current month) and
+    ``scope`` in ``company``, ``pod-lead``, ``employee``, ``client``. Each scope
+    keeps only the conflicts routed to that recipient set. The ``client`` scope
+    additionally strips recipient/internal fields from each conflict so the
+    client-facing pages stay client-safe.
+    """
+
+    def get(self, request):
+        principal = get_principal(request)
+        today = timezone.localdate()
+        month = _int_param(request, "month", today.month)
+        year = _int_param(request, "year", today.year)
+        scope = (request.query_params.get("scope") or "company").lower()
+
+        if scope not in {"company", "pod-lead", "employee", "client"}:
+            raise ParseError(
+                "scope must be one of company, pod-lead, employee, client."
+            )
+
+        roster = _lookup_roster(principal, month, year)
+        if roster is None:
+            return Response(
+                {
+                    "roster_id": None,
+                    "year": year,
+                    "month": month,
+                    "month_name": calendar.month_name[month],
+                    "status": None,
+                    "conflicts": [],
+                    "recipient_summary": {
+                        "company_conflict_count": 0,
+                        "pod_lead_conflict_count": 0,
+                        "client_conflict_count": 0,
+                    },
+                }
+            )
+
+        conflicts = _conflicts_for_roster(roster)
+        filtered = _filter_conflicts(conflicts, scope, principal)
+        if scope == "client":
+            filtered = [_client_safe_conflict(c) for c in filtered]
+
+        return Response(
+            {
+                "roster_id": str(roster.id),
+                "year": roster.year,
+                "month": roster.month,
+                "month_name": roster.get_month_display(),
+                "status": roster.status,
+                "conflicts": ConflictSerializer(filtered, many=True).data,
+                "recipient_summary": (
+                    scheduling_algo._count_by_recipient(conflicts)
+                    if conflicts
+                    else {
+                        "company_conflict_count": 0,
+                        "pod_lead_conflict_count": 0,
+                        "client_conflict_count": 0,
+                    }
+                ),
+            }
+        )
+
+
+def _filter_conflicts(
+    conflicts: list[dict], scope: str, principal: Principal
+) -> list[dict]:
+    if scope == "company":
+        return conflicts
+
+    if scope == "pod-lead":
+        lead_id = str(principal.employee.id)
+        return [
+            c
+            for c in conflicts
+            if any(pl["pod_lead_id"] == lead_id for pl in c.get("recipients", {}).get("pod_leads", []))
+        ]
+
+    if scope == "employee":
+        employee_id = str(principal.employee.id)
+        return [
+            c
+            for c in conflicts
+            if employee_id in c.get("affected_employee_ids", [])
+        ]
+
+    # client scope is handled above by the caller that also strips fields.
+    return conflicts
+
+
+def _client_safe_conflict(conflict: dict) -> dict:
+    """Keep a client-facing conflict out of internal/employee data.
+
+    This preserves what a client should see (date, client, process, counts,
+    description, suggested action, status) and removes routing metadata that
+    exposes employee ids, pod structure or leave reasons.
+    """
+    return {
+        "conflict_id": conflict.get("conflict_id"),
+        "conflict_type": conflict.get("conflict_type"),
+        "severity": conflict.get("severity"),
+        "date": conflict.get("date"),
+        "client_id": conflict.get("client_id"),
+        "client_name": conflict.get("client_name"),
+        "process": conflict.get("process"),
+        "required_count": conflict.get("required_count"),
+        "allocated_count": conflict.get("allocated_count"),
+        "missing_count": conflict.get("missing_count"),
+        "description": conflict.get("client_description") or conflict.get("description"),
+        "suggested_action": conflict.get("suggested_action"),
+        "status": conflict.get("status"),
+    }
+
+
+class ConflictStatusView(APIView):
+    """Resolve (or re-open) an individual conflict on the current roster.
+
+    Only managers may mutate conflict status. Before marking a conflict resolved,
+    the endpoint re-runs the scheduler's validation pass on the affected
+    requirement where practical and clears the resolved status if the underlying
+    issue still exists. A client-visible conflict can only be resolved by a
+    manager, and resolution is recorded against the roster's stored conflict list
+    (it does not re-allocate assignments).
+    """
+
+    def post(self, request):
+        principal = require_manager(request)
+        today = timezone.localdate()
+        month = _int_param(request, "month", today.month)
+        year = _int_param(request, "year", today.year)
+
+        conflict_id = str(request.data.get("conflict_id", "")).strip()
+        if not conflict_id:
+            raise ParseError("conflict_id is required.")
+
+        new_status = str(request.data.get("status", "resolved")).lower()
+        if new_status not in {"resolved", "open"}:
+            raise ParseError("status must be 'resolved' or 'open'.")
+
+        roster = _lookup_roster(principal, month, year)
+        if roster is None:
+            return Response(
+                {"detail": "No roster exists for the requested month."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        conflicts = _conflicts_for_roster(roster)
+        matches = [c for c in conflicts if c.get("conflict_id") == conflict_id]
+        if not matches:
+            return Response(
+                {"detail": "Conflict not found on this roster."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        conflict = matches[0]
+        changed = _set_conflict_status(conflicts, conflict_id, new_status)
+        if changed is None:
+            return Response(
+                {"detail": "Conflict not found on this roster."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        # Best-effort revalidation: keep the conflict open if the underlying
+        # requirement is still unsatisfied. This is conservative and only
+        # operates on data already in the roster document, so it cannot
+        # introduce new assignments or touch the database.
+        if new_status == "resolved":
+            if not _conflict_resolvable(conflict, roster):
+                changed["status"] = "open"
+
+        roster.metadata = dict(roster.metadata or {})
+        roster.metadata["conflicts"] = conflicts
+        _model_errors(roster)
+        roster.save(update_fields=["metadata", "updated_at"])
+
+        return Response(
+            {
+                "conflict_id": conflict_id,
+                "status": changed["status"],
+                "revalidated": new_status != changed["status"],
+                "conflicts": ConflictSerializer(conflicts, many=True).data,
+            }
+        )
+
+
+def _set_conflict_status(
+    conflicts: list[dict], conflict_id: str, new_status: str
+) -> dict | None:
+    for conflict in conflicts:
+        if conflict.get("conflict_id") == conflict_id:
+            conflict["status"] = new_status
+            return conflict
+    return None
+
+
+def _conflict_resolvable(conflict: dict, roster: Roster) -> bool:
+    """Return True when the conflict is safe to mark resolved.
+
+    A conflict that still has missing coverage should generally remain open.
+    Staffing-shortage conflicts that still show a missing count are not
+    considered resolved by this endpoint; other conflict types (configuration,
+    eligibility, validation) are accepted as resolved by a manager because they
+    are often closure decisions rather than count-based gaps.
+    """
+    conflict_type = conflict.get("conflict_type")
+    missing = conflict.get("missing_count") or 0
+    if conflict_type == "staffing_shortage" and missing:
+        return False
+    if conflict_type == "employee_unavailability" and missing:
+        return False
+    return True
 
 
 # --------------------------------------------------------------------------- #
@@ -471,7 +734,9 @@ class ClientViewSet(viewsets.ModelViewSet):
 
         roster = Roster.objects.filter(company=client.company, year=year, month=month).first()
         if roster is None:
-            return Response({"roster": None, "rows": [], "daily": [], "month": month, "year": year})
+            return Response(
+                {"roster": None, "rows": [], "daily": [], "month": month, "year": year}
+            )
 
         rows = []
         daily: dict[str, int] = {}

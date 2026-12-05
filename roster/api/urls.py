@@ -6,6 +6,8 @@ from rest_framework.routers import DefaultRouter
 from roster.api.views import (
     ClientViewSet,
     CompanyView,
+    ConflictListView,
+    ConflictStatusView,
     EmployeeViewSet,
     LoginView,
     LogoutView,
@@ -40,5 +42,7 @@ urlpatterns = [
     path("companies/current/", CompanyView.as_view(), name="company-current"),
     path("dashboard/company/", company_dashboard, name="dashboard-company"),
     path("dashboard/clients/<uuid:client_id>/", client_dashboard, name="dashboard-client"),
+    path("conflicts/", ConflictListView.as_view(), name="conflicts-list"),
+    path("conflicts/status/", ConflictStatusView.as_view(), name="conflicts-status"),
     path("", include(router.urls)),
 ]

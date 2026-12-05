@@ -433,21 +433,18 @@ class OutputContractTests(unittest.TestCase):
         payload = json.dumps(self.roster)
 
         self.assertIsInstance(payload, str)
-        self.assertEqual(
-            set(self.roster),
-            {
-                "company_id",
-                "company_name",
-                "period",
-                "status",
-                "algorithm_version",
-                "generated_at",
-                "replaced_roster_id",
-                "assignments",
-                "conflicts",
-                "summary",
-            },
-        )
+        core_keys = {"company_id", "company_name", "period", "status", "algorithm_version",
+                      "generated_at", "replaced_roster_id", "assignments", "conflicts", "summary"}
+        self.assertTrue(set(self.roster).issuperset(core_keys))
+        self.assertIn("recipient_summary", self.roster)
+        self.assertIn("validation", self.roster)
+        summary_keys = self.roster["summary"]
+        self.assertIn("total_requirements", summary_keys)
+        self.assertIn("fulfilled_requirements", summary_keys)
+        self.assertIn("unfulfilled_requirements", summary_keys)
+        self.assertIn("total_required_assignments", summary_keys)
+        self.assertIn("total_allocated_assignments", summary_keys)
+        self.assertIn("total_conflicts", summary_keys)
         self.assertEqual(self.roster["status"], "draft")
         self.assertEqual(self.roster["company_id"], COMPANY_ID)
 

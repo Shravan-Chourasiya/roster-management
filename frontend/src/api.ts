@@ -7,6 +7,9 @@ import type {
   ClientRosterResponse,
   Company,
   CompanyDashboard,
+  Conflict,
+  ConflictStatusResponse,
+  ConflictsResponse,
   Employee,
   GeneratePreview,
   Me,
@@ -264,5 +267,12 @@ export const api = {
       rosterId: string,
       body: { employee_id: string; day: number; assignment: Record<string, unknown> | null },
     ) => request<Roster>(`/rosters/${rosterId}/assignment/`, { method: "POST", body }),
+  },
+
+  conflicts: {
+    list: (params: Record<string, string | number | undefined> = {}) =>
+      request<ConflictsResponse>("/conflicts/", { queryParams: params }),
+    setStatus: (body: { conflict_id: string; status: "open" | "resolved"; month?: number; year?: number }) =>
+      request<ConflictStatusResponse>("/conflicts/status/", { method: "POST", body }),
   },
 };

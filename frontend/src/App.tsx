@@ -19,6 +19,11 @@ import {
   ClientRosterPage,
 } from "./pages/client";
 import {
+  ClientConflictsPage,
+  CompanyConflictsPage,
+  MyConflictsPage,
+} from "./pages/conflicts";
+import {
   ClientManagementPage,
   CompanyDashboardPage,
   EmployeeManagementPage,
@@ -104,6 +109,7 @@ export default function App() {
             <NavLink to="/client/processes">Processes &amp; Requirements</NavLink>
             <NavLink to="/client/holidays">Public Holidays</NavLink>
             <NavLink to="/client/roster">Client Roster</NavLink>
+            <NavLink to="/client/conflicts">Client Conflicts</NavLink>
           </div>
 
           {me.can_manage && (
@@ -115,6 +121,7 @@ export default function App() {
               <NavLink to="/company/pods">Pods</NavLink>
               <NavLink to="/company/rules">Operating Rules</NavLink>
               <NavLink to="/company/rosters">Roster Management</NavLink>
+              <NavLink to="/company/conflicts">Conflicts</NavLink>
             </div>
           )}
         </nav>
@@ -142,6 +149,7 @@ export default function App() {
               <Route path="/employee/profile" element={<EmployeeProfilePage />} />
               <Route path="/employee/availability" element={<EmployeeAvailabilityPage />} />
               <Route path="/employee/roster" element={<EmployeeRosterPage />} />
+              <Route path="/employee/conflicts" element={<MyConflictsPage />} />
 
               <Route path="/client" element={<Navigate to="/client/dashboard" replace />} />
               <Route path="/client/dashboard" element={<ClientDashboardPage />} />
@@ -149,6 +157,7 @@ export default function App() {
               <Route path="/client/processes" element={<ClientProcessesPage />} />
               <Route path="/client/holidays" element={<ClientHolidaysPage />} />
               <Route path="/client/roster" element={<ClientRosterPage />} />
+              <Route path="/client/conflicts" element={<ClientConflictsPage />} />
 
               {me.can_manage && (
                 <>
@@ -161,6 +170,7 @@ export default function App() {
                   <Route path="/company/rosters" element={<RosterListPage />} />
                   <Route path="/company/rosters/generate" element={<RosterGeneratePage />} />
                   <Route path="/company/rosters/:id" element={<RosterDetailPage />} />
+                  <Route path="/company/conflicts" element={<CompanyConflictsPage />} />
                 </>
               )}
 

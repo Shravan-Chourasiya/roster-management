@@ -45,6 +45,43 @@ export const MONTHS = [
   "December",
 ];
 
+export function Button({
+  variant = "primary",
+  size = "md",
+  children,
+  disabled,
+  onClick,
+}: {
+  variant?: "primary" | "secondary" | "danger";
+  size?: "sm" | "md" | "lg";
+  children: ReactNode;
+  disabled?: boolean;
+  onClick?: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className={`btn btn--${variant} btn--${size}`}
+      disabled={disabled ?? false}
+      onClick={onClick}
+    >
+      {children}
+    </button>
+  );
+}
+
+export function Heading({ children }: { children: ReactNode }) {
+  return <h1 className="page-head-title">{children}</h1>;
+}
+
+export function Page({ children, disabled }: { children: ReactNode; disabled?: boolean }) {
+  return (
+    <div className={disabled ? "page page--disabled" : "page"}>
+      {children}
+    </div>
+  );
+}
+
 export function Card({
   title,
   actions,

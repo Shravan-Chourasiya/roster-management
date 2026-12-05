@@ -940,11 +940,13 @@ class RealisticDatasetTests(unittest.TestCase):
         json.dumps(self.roster)
         self.assertEqual(self.roster["status"], "draft")
         self.assertEqual(self.roster["period"]["days_in_period"], 31)
-        self.assertEqual(self.roster["algorithm_version"], "0.1-alpha")
+        self.assertEqual(self.roster["algorithm_version"], "0.2-alpha")
         for entry in self.roster["assignments"].values():
             self.assertIn("employee_code", entry)
             self.assertIn("employee_name", entry)
             self.assertIsInstance(entry["days"], dict)
+        self.assertIsInstance(self.roster["recipient_summary"], dict)
+        self.assertIsInstance(self.roster["validation"], dict)
 
     def test_generation_is_deterministic(self):
         again = generate_roster(self.schedule_input)
